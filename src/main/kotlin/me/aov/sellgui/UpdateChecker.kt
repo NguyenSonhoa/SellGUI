@@ -1,6 +1,6 @@
 package me.aov.sellgui
 
-import org.bukkit.Bukkit
+import me.aov.sellgui.utils.ServerTasks
 import org.bukkit.plugin.java.JavaPlugin
 import java.net.URL
 import java.util.Scanner
@@ -8,7 +8,7 @@ import java.util.function.Consumer
 
 class UpdateChecker(private val plugin: JavaPlugin, private val resourceId: Int) {
     fun getVersion(consumer: Consumer<String>) {
-        Bukkit.getScheduler().runTaskAsynchronously(plugin, Runnable {
+        ServerTasks(plugin).async {
             try {
                 URL("https://api.spigotmc.org/legacy/update.php?resource=$resourceId").openStream().use { inputStream ->
                     Scanner(inputStream).use { scanner ->
@@ -20,6 +20,6 @@ class UpdateChecker(private val plugin: JavaPlugin, private val resourceId: Int)
             } catch (exception: Exception) {
                 plugin.logger.info("Cannot look for updates: ${exception.message}")
             }
-        })
+        }
     }
 }

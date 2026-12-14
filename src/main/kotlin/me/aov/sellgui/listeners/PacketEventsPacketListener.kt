@@ -56,12 +56,12 @@ class PacketEventsPacketListener(private val main: SellGUIMain) : PacketListener
         val wrapper = WrapperPlayClientClickWindow(event)
         wrapper.slots.ifPresent { slots -> slots.replaceAll { _, item -> removeWorthLore(item) } }
         wrapper.carriedItemStack = removeWorthLore(wrapper.carriedItemStack)
-        main.server.scheduler.runTaskLater(main, player::updateInventory, 1L)
+        main.tasks.later(player, action = player::updateInventory)
         val state = wrapper.stateId.orElse(0); val button = wrapper.button; val slot = wrapper.slot
-        main.server.scheduler.runTaskLater(main, Runnable {
+        main.tasks.later(player) {
             updateItemAtProtocolSlot(player, slot, state)
             if (button in 0..8 && slot in 9..44) updateItemAtProtocolSlot(player, button + 36, state)
-        }, 1L)
+        }
     }
 
     private fun updateItemAtProtocolSlot(player: Player, slot: Int, state: Int) {

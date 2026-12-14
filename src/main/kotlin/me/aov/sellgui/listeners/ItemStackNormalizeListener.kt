@@ -37,7 +37,7 @@ class ItemStackNormalizeListener(private val plugin: SellGUIMain) : Listener {
     }
 
     private fun normalizeLater(player: Player) {
-        plugin.server.scheduler.runTaskLater(plugin, Runnable { ItemStackNormalizer.normalizePlayerInventory(plugin, player) }, 1L)
+        plugin.tasks.later(player) { ItemStackNormalizer.normalizePlayerInventory(plugin, player) }
     }
 
     private fun isEnabled(path: String, defaultValue: Boolean): Boolean =

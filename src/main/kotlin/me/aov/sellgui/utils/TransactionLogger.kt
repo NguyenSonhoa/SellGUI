@@ -14,7 +14,7 @@ import java.util.Locale
 object TransactionLogger {
     private val timestampFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT)
 
-    fun log(plugin: SellGUIMain, source: String, player: Player, soldItems: List<SoldItem>) {
+    @Synchronized fun log(plugin: SellGUIMain, source: String, player: Player, soldItems: List<SoldItem>) {
         if (soldItems.isEmpty() || !plugin.config.getBoolean("logging.enabled", true) ||
             !plugin.config.getBoolean("log-transactions", true)) return
         val timestamp = LocalDateTime.now().format(timestampFormat)

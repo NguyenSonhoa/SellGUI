@@ -21,7 +21,8 @@ class PriceSetterChatListener(private val main: SellGUIMain) : Listener {
         val player = event.player
         if (!waitingForPrice.remove(player.uniqueId)) return
         event.isCancelled = true
-        main.server.scheduler.runTask(main, Runnable { handlePriceInput(player, event.message.trim()) })
+        val input = event.message.trim()
+        main.tasks.later(player) { handlePriceInput(player, input) }
     }
     private fun handlePriceInput(player: Player, input: String) {
         val playerId = player.uniqueId
@@ -35,7 +36,7 @@ class PriceSetterChatListener(private val main: SellGUIMain) : Listener {
             val itemName = ItemIdentifier.getItemDisplayName(item); val itemType = ItemIdentifier.getItemType(item).name
             player.sendMessage(color(if (price == 0.0) "&aSuccessfully removed price for &f$itemName &7($itemType)" else "&aSuccessfully set price for &f$itemName &7($itemType) &ato &e$${"%.2f".format(price)}"))
             playerItems.remove(playerId)
-            main.server.scheduler.runTaskLater(main, Runnable { PriceSetterGUI(main, player).also { gui -> gui.inventory.setItem(PriceSetterGUI.getItemSlot(), item); gui.updateItemInfo() } }, 1L)
+            main.tasks.later(player) { PriceSetterGUI(main, player).also { gui -> gui.inventory.setItem(PriceSetterGUI.getItemSlot(), item); gui.updateItemInfo() } }
         } else { SoundHandler.playError(player); player.sendMessage(color("&cFailed to set price! Check console for errors.")); playerItems.remove(playerId) }
     }
     companion object {

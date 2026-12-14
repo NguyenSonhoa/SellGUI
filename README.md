@@ -8,7 +8,7 @@ Current branch: `main`
 
 [WIKI](https://nguyensonhoa.github.io/SellGUIWiki/#home)
 
-Plugin version: `3.1.13`
+Plugin version: `3.1.14`
 
 ## What's New In v3
 
@@ -32,11 +32,10 @@ Plugin version: `3.1.13`
 
 | Component | Notes |
 | --- | --- |
-| Java | Java 21 recommended for modern Paper/Spigot 1.20.6+ servers |
-| Server | Paper/Spigot `1.20.6+`, optimized for `1.21+` |
+| Java | Use the Java version required by your server (Java 25 for Minecraft 26.x) |
+| Server | Paper/Spigot `1.20.6+`; Folia uses region-aware scheduling |
 | Vault | Required for economy support |
 | Economy plugin | EssentialsX, CMI, or any Vault-compatible economy plugin |
-| NBTAPI | Required dependency in `plugin.yml` |
 
 ### Optional
 
@@ -50,6 +49,10 @@ Plugin version: `3.1.13`
 | PlaceholderAPI | Registers `%sellgui_*%` placeholders |
 | PacketEvents | Displays item worth lore through packets when enabled |
 | Geyser-Spigot / Floodgate 2 | Native Bedrock sale confirmation buttons, including mobile touch controls |
+
+## Folia
+
+Install VaultUnlocked and a Folia-compatible economy provider. Other optional integrations and custom SellGUI addons also need to be safe on region threads. Packet-based worth lore is disabled on Folia; SellGUI menu totals are unaffected. Restart the server instead of hot-reloading SellGUI on Folia.
 
 ## Geyser / Floodgate support
 
@@ -67,7 +70,7 @@ API references: [Floodgate backend setup](https://geysermc.org/wiki/floodgate/ap
 
 1. Download the SellGUI v3 jar.
 2. Place the jar in your server `plugins/` folder.
-3. Make sure Vault, NBTAPI, and an economy plugin are installed.
+3. Make sure Vault (VaultUnlocked on Folia) and a compatible economy plugin are installed.
 4. Restart the server so SellGUI can generate its files.
 5. Edit files inside `plugins/SellGUI/`.
 6. Run `/sellgui reload` or restart the server after editing configuration files.

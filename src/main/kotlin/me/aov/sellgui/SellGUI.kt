@@ -12,6 +12,7 @@ import me.aov.sellgui.utils.ColorUtils
 import me.aov.sellgui.utils.ItemIdentifier
 import me.aov.sellgui.utils.ItemUtils
 import me.aov.sellgui.utils.TransactionLogger
+import me.aov.sellgui.utils.ServerTasks
 import org.bukkit.Bukkit
 import org.bukkit.ChatColor
 import org.bukkit.Material
@@ -31,7 +32,7 @@ import java.math.BigDecimal
 class SellGUI @JvmOverloads constructor(private val main: SellGUIMain, private val player: Player, itemNBTManager: ItemNBTManager, menuId: String = SellMenuConfig.DEFAULT_MENU_ID) : Listener, InventoryHolder {
     private val menuConfig = SellMenuConfig.load(main, menuId) ?: throw IllegalArgumentException("Unknown sell menu: $menuId")
     private lateinit var sellItem: ItemStack; private lateinit var filler: ItemStack; private lateinit var confirmItem: ItemStack; private lateinit var noItemsItem: ItemStack
-    private lateinit var menu: Inventory; private var sellSlots = listOf<Int>(); private var confirmSlots = listOf<Int>(); private var itemSlots = listOf<Int>(); private var updateTaskId = -1; private var confirmMode = false; private var sold = false
+    private lateinit var menu: Inventory; private var sellSlots = listOf<Int>(); private var confirmSlots = listOf<Int>(); private var itemSlots = listOf<Int>(); private var updateTask: ServerTasks.Task? = null; private var confirmMode = false; private var sold = false
     init { createItems(); createMenu(); addCustomItems(); player.openInventory(menu); startAutoUpdateTask() }
     private fun createMenu() {
         val size = menuConfig.getInt("size", 54).coerceIn(9, 54).let { ((it + 8) / 9) * 9 }
@@ -61,10 +62,10 @@ class SellGUI @JvmOverloads constructor(private val main: SellGUIMain, private v
         val item = ItemStack(Material.matchMaterial(config.getString("$path.material", "STONE").orEmpty()) ?: Material.STONE); item.itemMeta?.let { meta ->
             config.getString("$path.name", "")?.takeIf(String::isNotEmpty)?.let { meta.setDisplayName(color(it)) }; meta.lore = color(config.getStringList("$path.lore")); config.getInt("$path.custom-model-data", 0).takeIf { it > 0 }?.let(meta::setCustomModelData); if (config.getBoolean("$path.glimmer")) { meta.addEnchant(Enchantment.INFINITY, 1, false); meta.addItemFlags(ItemFlag.HIDE_ENCHANTS) }; ItemUtils.applyModernComponents(meta, config.getConfigurationSection(path)); meta.persistentDataContainer.set(NamespacedKey(main, "custom-menu-item"), PersistentDataType.STRING, config.getStringList("$path.commands").joinToString(";") { it.replace("%player%", player.name) }); meta.persistentDataContainer.set(NamespacedKey(main, "custom-menu-item-sender"), PersistentDataType.STRING, config.getString("$path.sender", "console").orEmpty().lowercase()); meta.persistentDataContainer.set(NamespacedKey(main, "custom-menu-item-close-menu"), PersistentDataType.BYTE, if (config.getBoolean("$path.close-menu", false)) 1 else 0); item.itemMeta = meta }; menu.setItem(slot, item)
     } }
-    private fun startAutoUpdateTask() { if (updateTaskId != -1) main.server.scheduler.cancelTask(updateTaskId); updateTaskId = main.server.scheduler.runTaskTimer(main, Runnable { if (player.isOnline && !confirmMode) { returnInvalidItems(); updateSellItemTotal() } else if (!player.isOnline) cleanup() }, 0L, main.config.getLong("performance.gui-update-interval", 20)).taskId }
+    private fun startAutoUpdateTask() { updateTask?.cancel(); updateTask = main.tasks.repeat(player, 0L, main.config.getLong("performance.gui-update-interval", 20)) { if (player.isOnline && !confirmMode) { returnInvalidItems(); updateSellItemTotal() } else if (!player.isOnline) cleanup() } }
     fun updateSellItemTotal() { if (confirmMode) return; val total = getTotal(menu); val button = if (total > 0) sellItem.clone() else noItemsItem.clone(); if (total > 0) button.itemMeta?.let { meta -> meta.lore = color((meta.lore ?: emptyList()).map { if (it.contains("%total%") || (ChatColor.stripColor(it) ?: "").trim().lowercase().startsWith("total")) it.replace("%total%", total.format()).replace("%menu%", menuConfig.getDisplayName()) else it }); button.itemMeta = meta }; sellSlots.filter(::isValidSlot).forEach { menu.setItem(it, button) } }
     fun updateButtonState() { returnInvalidItems(); if (getTotal(menu) > 0) { sellSlots.filter(::isValidSlot).forEach { menu.setItem(it, null) }; makeConfirmItem(); confirmSlots.filter(::isValidSlot).forEach { menu.setItem(it, confirmItem) }; confirmMode = true } else { confirmMode = false; updateSellItemTotal() } }
-    fun cleanup() { if (updateTaskId != -1) { main.server.scheduler.cancelTask(updateTaskId); updateTaskId = -1 } }
+    fun cleanup() { updateTask?.cancel(); updateTask = null }
     fun makeConfirmItem() { confirmItem = guiItem("items.confirm_button", Material.GREEN_CONCRETE, "&a&lConfirm Sale").also { item -> item.itemMeta?.let { meta -> if (menuConfig.getBoolean("items.confirm_button.glow", true)) { meta.addEnchant(Enchantment.POWER, 1, false); meta.addItemFlags(ItemFlag.HIDE_ENCHANTS) }; val total = getTotal(menu); val lore = menuConfig.getStringList("items.confirm_button.lore").map { it.replace("%total%", total.format()).replace("%menu%", menuConfig.getDisplayName()) }.toMutableList(); if (hasUnevaluatedItems()) lore += listOf(" ", "&cSome items need evaluation", "&7Use /sellgui evaluate"); meta.lore = color(lore); item.itemMeta = meta }; tagGui(item, "confirm") } }
     fun hasUnevaluatedItems(): Boolean = main.getRandomPriceManager()?.let { manager -> (0 until menu.size).any { slot -> menu.getItem(slot)?.let { isSellable(slot, it) && manager.requiresEvaluation(it) && !manager.isEvaluated(it) } == true } } ?: false
     fun setConfirmMode() = updateButtonState()
@@ -108,12 +109,15 @@ class SellGUI @JvmOverloads constructor(private val main: SellGUIMain, private v
         main.getSellGUIAPI().notifyItemsSold(player, soldItems, total)
         if (main.config.getBoolean("general.close-after-sell")) {
             player.closeInventory()
-            SellCommand.getSellGUIs().remove(this)
+            SellCommand.removeGUI(this)
         } else setSellItem()
         player.sendMessage(color(main.getMessagesConfig().getString("sell.sold_success", "&aSold items for &e$%total%!").orEmpty().replace("%total%", total.format()).replace("%menu%", menuConfig.getDisplayName())))
         SoundHandler.playConfigSound(player, "sounds.feedback.success")
     }
     fun returnInvalidItems() { var returned = 0; for (slot in 0 until menu.size) { val item = menu.getItem(slot) ?: continue; if (item.type == Material.AIR || isGuiItem(item) || isCustomItem(item) || (isItemSlot(slot) && canAcceptItem(item))) continue; menu.setItem(slot, null); returned += item.amount; player.inventory.addItem(item).values.forEach { player.world.dropItem(player.location, it) } }; if (returned > 0) player.sendMessage(color(main.getMessagesConfig().getString("sell.item_not_allowed_in_menu", "&cSome items cannot be sold in %menu% and were returned.").orEmpty().replace("%count%", returned.toString()).replace("%menu%", menuConfig.getDisplayName()))) }
+    internal fun stagedItems(): List<ItemStack> = menu.contents.filterNotNull()
+        .filterNot { it.type.isAir || isGuiItem(it) || isCustomItem(it) }.map(ItemStack::clone)
+
     fun returnItems(drop: Boolean = false) {
         for (slot in 0 until menu.size) {
             val item = menu.getItem(slot) ?: continue

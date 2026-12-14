@@ -35,7 +35,7 @@ class SellGUIAPI(private val main: SellGUIMain) {
     }
     private fun applyPlayerBonuses(initial: Double, player: Player?): Double { var price = initial; if (player == null || price <= 0) return round(price, main.config.getInt("places-to-round", 2)); player.effectivePermissions.filter { it.value }.forEach { info -> info.permission.removePrefix("sellgui.bonus.").takeIf { info.permission.startsWith("sellgui.bonus.") }?.toDoubleOrNull()?.let { price += it }; info.permission.removePrefix("sellgui.multiplier.").takeIf { info.permission.startsWith("sellgui.multiplier.") }?.toDoubleOrNull()?.takeIf { it > 0 }?.let { price *= it } }; return round(price, main.config.getInt("places-to-round", 2)) }
     fun getPurePrice(itemStack: ItemStack?): Double = if (itemStack != null && itemStack.type != Material.AIR && main.itemPricesConfig?.contains(itemStack.type.name) == true) main.itemPricesConfig!!.getDouble(itemStack.type.name) else 0.0
-    fun openSellGUI(player: Player) { SellCommand.getSellGUIs().add(SellGUI(main, player, main.itemNBTManager)) }
+    fun openSellGUI(player: Player) { main.tasks.forPlayer(player) { SellCommand.addGUI(SellGUI(main, player, main.itemNBTManager)) } }
     private fun round(value: Double, places: Int): Double = if (places < 0) value else if (value.isNaN() || value.isInfinite()) 0.0 else try { BigDecimal.valueOf(value).setScale(places, RoundingMode.HALF_UP).toDouble() } catch (_: NumberFormatException) { value }
     private fun clearPriceCache() { main.getPriceCache()?.clearCache() }
 }

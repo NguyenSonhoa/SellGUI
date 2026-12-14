@@ -4,10 +4,11 @@ import me.aov.sellgui.SellGUIMain
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class GUIManager(private val plugin: SellGUIMain) {
-    private val activeEvaluationGUIs = HashMap<UUID, PriceEvaluationGUI>()
-    private val activeAutosellGUIs = HashMap<UUID, AutosellSettingsGUI>()
+    private val activeEvaluationGUIs = ConcurrentHashMap<UUID, PriceEvaluationGUI>()
+    private val activeAutosellGUIs = ConcurrentHashMap<UUID, AutosellSettingsGUI>()
 
     fun openPriceEvaluationGUI(player: Player) {
         if (activeEvaluationGUIs.containsKey(player.uniqueId)) player.closeInventory()
@@ -36,6 +37,10 @@ class GUIManager(private val plugin: SellGUIMain) {
     fun removePlayer(player: Player) {
         activeEvaluationGUIs.remove(player.uniqueId)
         activeAutosellGUIs.remove(player.uniqueId)
+    }
+
+    internal fun evaluationItems() = activeEvaluationGUIs.mapNotNull { (id, gui) ->
+        gui.inventory.getItem(gui.getItemSlot())?.takeUnless { it.type.isAir }?.clone()?.let { id to it }
     }
 
     fun reload() {

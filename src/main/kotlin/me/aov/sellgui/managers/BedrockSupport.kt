@@ -11,16 +11,17 @@ import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.inventory.InventoryOpenEvent
 import org.bukkit.event.player.PlayerQuitEvent
-import org.bukkit.scheduler.BukkitTask
+import me.aov.sellgui.utils.ServerTasks
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 class BedrockSupport(private val main: SellGUIMain, private val bridges: List<BedrockBridge> = discoverBridges(main)) : Listener {
     private class PendingSale(val gui: SellGUI, val total: Double) {
-        var timeout: BukkitTask? = null
+        var timeout: ServerTasks.Task? = null
     }
 
-    private val pendingSales = hashMapOf<UUID, PendingSale>()
+    private val pendingSales = ConcurrentHashMap<UUID, PendingSale>()
     @Volatile private var stopped = false
 
     fun isBedrockPlayer(player: Player): Boolean = !stopped && main.config.getBoolean("bedrock.enabled", true) &&
@@ -41,10 +42,10 @@ class BedrockSupport(private val main: SellGUIMain, private val bridges: List<Be
         val pending = PendingSale(gui, total)
         pendingSales[player.uniqueId] = pending
         val seconds = main.config.getLong("bedrock.confirmation-timeout-seconds", 60).coerceIn(1, 300)
-        pending.timeout = main.server.scheduler.runTaskLater(main, Runnable { cancelIfCurrent(player.uniqueId, pending) }, seconds * 20)
-        main.server.scheduler.runTaskLater(main, Runnable {
-            if (pendingSales[player.uniqueId] !== pending) return@Runnable
-            if (!player.isOnline) { cancelIfCurrent(player.uniqueId, pending); return@Runnable }
+        pending.timeout = main.tasks.later(player, seconds * 20) { cancelIfCurrent(player.uniqueId, pending) }
+        main.tasks.later(player, 2L) form@{
+            if (pendingSales[player.uniqueId] !== pending) return@form
+            if (!player.isOnline) { cancelIfCurrent(player.uniqueId, pending); return@form }
             val sent = bridges.any { bridge -> safely {
                 bridge.isBedrockPlayer(player.uniqueId) && bridge.sendConfirmation(
                     player.uniqueId,
@@ -54,14 +55,14 @@ class BedrockSupport(private val main: SellGUIMain, private val bridges: List<Be
                     text(gui, "cancel-button", "Cancel and return items")
                 ) { confirmed ->
                     // Form responses arrive on the integration's network thread.
-                    if (!stopped && main.isEnabled) main.server.scheduler.runTask(main, Runnable { respond(player.uniqueId, pending, confirmed) })
+                    if (!stopped && main.isEnabled) main.tasks.later(player) { respond(player.uniqueId, pending, confirmed) }
                 }
             } }
             if (!sent) {
                 cancelIfCurrent(player.uniqueId, pending)
                 player.sendMessage(gui.color(main.getMessagesConfig().getString("bedrock.form_failed", "&cCould not open the Bedrock form. Your items were returned.")))
             }
-        }, 2L)
+        }
         return true
     }
 
@@ -103,7 +104,7 @@ class BedrockSupport(private val main: SellGUIMain, private val bridges: List<Be
     fun onQuit(event: PlayerQuitEvent) {
         cancelPending(event.player.uniqueId)
         SellCommand.getSellGUI(event.player)?.let { gui ->
-            SellCommand.getSellGUIs().remove(gui)
+            SellCommand.removeGUI(gui)
             gui.returnItems()
             gui.cleanup()
         }
@@ -112,14 +113,23 @@ class BedrockSupport(private val main: SellGUIMain, private val bridges: List<Be
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     fun onOpen(event: InventoryOpenEvent) = cancelPending(event.player.uniqueId)
 
+    internal fun stagedMenus(): List<SellGUI> =
+        (pendingSales.values.map { it.gui } + SellCommand.getSellGUIs()).distinct()
+
     fun shutdown() {
         stopped = true
+        if (ServerTasks.isFolia) {
+            pendingSales.values.forEach { it.timeout?.cancel(); it.gui.cleanup() }
+            pendingSales.clear()
+            SellCommand.getSellGUIs().forEach { it.cleanup(); SellCommand.removeGUI(it) }
+            return
+        }
         pendingSales.keys.toList().forEach(::cancelPending)
         SellCommand.getSellGUIs().toList().forEach { gui ->
             gui.getPlayer().closeInventory()
             gui.returnItems()
             gui.cleanup()
-            SellCommand.getSellGUIs().remove(gui)
+            SellCommand.removeGUI(gui)
         }
     }
 

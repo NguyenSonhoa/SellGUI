@@ -15,8 +15,7 @@ import org.bukkit.inventory.Inventory
 import org.bukkit.inventory.InventoryHolder
 import org.bukkit.inventory.ItemStack
 import org.bukkit.persistence.PersistentDataType
-import org.bukkit.scheduler.BukkitRunnable
-import org.bukkit.scheduler.BukkitTask
+import me.aov.sellgui.utils.ServerTasks
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -24,7 +23,7 @@ class PriceEvaluationGUI(private val main: SellGUIMain, private val player: Play
     enum class EvaluationMode { NONE, FIXED, RANDOM }
     private var itemSlot = 22; private var animationSlot = 20; private var resultSlot = 20
     private var evaluateButton = 33; private var cancelButton = 48; private var instructionSlot = 4
-    private var animationTask: BukkitTask? = null
+    private var animationTask: ServerTasks.Task? = null
     private var locked = false
     private var evaluationMode = EvaluationMode.NONE
     private var minPrice = 0.0
@@ -99,15 +98,18 @@ class PriceEvaluationGUI(private val main: SellGUIMain, private val player: Play
         val finalPrice = calculateRandomPrice(minPrice, maxPrice); val isMaxPrice = abs(finalPrice - maxPrice) < 0.01
         val maxTicks = main.configManager.guiConfig.getInt("price_evaluation_gui.animation.duration", 60)
         val interval = main.configManager.guiConfig.getInt("price_evaluation_gui.animation.update_interval", 5).toLong()
-        animationTask = object : BukkitRunnable() {
-            var ticks = 0
-            override fun run() {
-                if (ticks >= maxTicks) { completeRandomEvaluation(item, finalPrice, isMaxPrice); cancel(); return }
+        var ticks = 0
+        animationTask = main.tasks.repeat(player, 0L, interval) {
+            if (ticks >= maxTicks) {
+                animationTask?.cancel()
+                animationTask = null
+                completeRandomEvaluation(item, finalPrice, isMaxPrice)
+            } else {
                 updateAnimationDisplay(minPrice + random.nextDouble() * (maxPrice - minPrice))
                 if (ticks % 5 == 0) player.playSound(player.location, Sound.BLOCK_NOTE_BLOCK_PLING, .5f, 1f + ticks * .02f)
                 ticks++
             }
-        }.runTaskTimer(main, 0L, interval)
+        }
     }
 
     private fun updateAnimationDisplay(price: Double) {
@@ -145,7 +147,7 @@ class PriceEvaluationGUI(private val main: SellGUIMain, private val player: Play
         val lore = config.getStringList("price_evaluation_gui.items.result.lore").map { it.replace("%evaluated_item_name%", displayName) }
         val result = createItem(Material.EMERALD, name, lore, -1)
         inventory.setItem(resultSlot, result)
-        object : BukkitRunnable() { override fun run() { inventory.getItem(resultSlot)?.takeIf { it.isSimilar(result) }?.let { inventory.setItem(resultSlot, createItemFromConfig("filler", Material.GRAY_STAINED_GLASS_PANE, " ", emptyList())) } } }.runTaskLater(main, 100L)
+        main.tasks.later(player, 100L) { inventory.getItem(resultSlot)?.takeIf { it.isSimilar(result) }?.let { inventory.setItem(resultSlot, createItemFromConfig("filler", Material.GRAY_STAINED_GLASS_PANE, " ", emptyList())) } }
     }
 
     private fun createItem(material: Material, name: String, lore: List<String>?, customModelData: Int): ItemStack = ItemStack(material).also { item ->
@@ -200,7 +202,7 @@ class PriceEvaluationGUI(private val main: SellGUIMain, private val player: Play
         return item
     }
 
-    fun cleanup() { animationTask?.takeUnless { it.isCancelled }?.cancel() }
+    fun cleanup() { animationTask?.cancel(); animationTask = null }
     fun isLocked(): Boolean = locked
     fun getItemSlot(): Int = itemSlot
     fun returnItemToPlayer() {

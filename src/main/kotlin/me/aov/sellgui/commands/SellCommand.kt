@@ -14,9 +14,11 @@ import org.bukkit.command.CommandSender
 import org.bukkit.command.TabCompleter
 import org.bukkit.entity.Player
 import org.bukkit.inventory.Inventory
+import me.aov.sellgui.utils.ServerTasks
+import java.util.Collections
 
 class SellCommand(private val main: SellGUIMain) : CommandExecutor, TabCompleter {
-    init { sellGUIS = arrayListOf() }
+    init { sellGUIS.clear() }
 
     override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<String>): Boolean {
         if (args.isEmpty()) {
@@ -27,6 +29,7 @@ class SellCommand(private val main: SellGUIMain) : CommandExecutor, TabCompleter
         when (args[0].lowercase()) {
             "reload" -> {
                 if (!sender.hasPermission("sellgui.reload")) sender.sendMessage(color("&cYou do not have permission."))
+                else if (ServerTasks.isFolia) sender.sendMessage(color("&eRestart Folia to reload SellGUI safely."))
                 else { main.reload(); sender.sendMessage(color("&aSellGUI configs and GUIs have been reloaded.")) }
                 return true
             }
@@ -77,22 +80,29 @@ class SellCommand(private val main: SellGUIMain) : CommandExecutor, TabCompleter
     }
 
     private fun openSellMenu(sender: CommandSender, target: Player, requestedMenuId: String): Boolean {
+        val openingSelf = sender is Player && sender.uniqueId == target.uniqueId
+        if (!openingSelf && sender is Player && !sender.hasPermission("sellgui.others")) {
+            sender.sendMessage(color("&cYou do not have permission to open SellGUI for other players."))
+            return true
+        }
+        main.tasks.forPlayer(target) { openSellMenuOwned(sender, target, requestedMenuId, openingSelf) }
+        return true
+    }
+
+    private fun openSellMenuOwned(sender: CommandSender, target: Player, requestedMenuId: String, openingSelf: Boolean): Boolean {
         val menuConfig = SellMenuConfig.load(main, requestedMenuId)
         if (menuConfig == null) {
             sender.sendMessage(color("&cUnknown sell menu: &f$requestedMenuId"))
             sender.sendMessage(color("&7Available menus: &f${SellMenuConfig.getMenuIds(main).joinToString(", ")}"))
             return true
         }
-        val openingSelf = sender is Player && sender.uniqueId == target.uniqueId
         if (openingSelf) {
             if (!target.hasPermission("sellgui.use")) { target.sendMessage(color("&cYou do not have permission to use this command.")); return true }
             menuConfig.getPermission()?.takeIf { it.isNotBlank() && !target.hasPermission(it) }?.let { target.sendMessage(color("&cYou do not have permission to open this sell menu.")); return true }
-        } else if (sender is Player && !sender.hasPermission("sellgui.others")) {
-            sender.sendMessage(color("&cYou do not have permission to open SellGUI for other players.")); return true
         }
         getSellGUI(target)?.let { existing -> target.closeInventory(); existing.cleanup(); sellGUIS.remove(existing) }
         main.bedrockSupport.cancelPending(target.uniqueId)
-        sellGUIS += SellGUI(main, target, main.itemNBTManager, menuConfig.getId())
+        addGUI(SellGUI(main, target, main.itemNBTManager, menuConfig.getId()))
         if (main.bedrockSupport.isBedrockPlayer(target)) target.sendMessage(color(main.getMessagesConfig().getString("bedrock.instructions", "&ePlace items in the menu, then close it to open the Sell confirmation.").orEmpty()))
         if (!openingSelf) sender.sendMessage(color("&aOpened SellGUI menu &f${menuConfig.getId()} &afor ${target.name}."))
         return true
@@ -119,8 +129,10 @@ class SellCommand(private val main: SellGUIMain) : CommandExecutor, TabCompleter
         if (item.type == Material.AIR) { player.sendMessage(color("&cYou must be holding an item to set its price range.")); return true }
         val identifier = ItemIdentifier.getItemIdentifier(item) ?: run { player.sendMessage(color("&cCould not identify the item you are holding.")); return true }
         val config = main.configManager.randomPricesConfig
-        config.set("$identifier.min_price", min); config.set("$identifier.max_price", max); config.set("$identifier.last_updated", System.currentTimeMillis()); config.set("$identifier.set_by", player.name); config.set("$identifier.item_type", ItemIdentifier.getItemType(item).name)
-        main.configManager.saveConfig("random-prices")
+        synchronized(main.priceFileLock) {
+            config.set("$identifier.min_price", min); config.set("$identifier.max_price", max); config.set("$identifier.last_updated", System.currentTimeMillis()); config.set("$identifier.set_by", player.name); config.set("$identifier.item_type", ItemIdentifier.getItemType(item).name)
+            main.configManager.saveConfig("random-prices")
+        }
         player.sendMessage(color("&aRandom price range for &e${ItemIdentifier.getItemDisplayName(item)} &aset to &e$${"%.2f".format(min)} &ato &e$${"%.2f".format(max)}"))
         (main.getGUIManager().getActivePriceEvaluationGUI(player) as? PriceEvaluationGUI)?.setRandomPrice(min, max)
         return true
@@ -159,10 +171,12 @@ class SellCommand(private val main: SellGUIMain) : CommandExecutor, TabCompleter
     private fun color(value: String): String = ColorUtils.color(value).orEmpty()
 
     companion object {
-        private var sellGUIS = arrayListOf<SellGUI>()
-        @JvmStatic fun getSellGUIs(): ArrayList<SellGUI> = sellGUIS
-        @JvmStatic fun isSellGUI(inventory: Inventory): Boolean = sellGUIS.any { it.getMenu() == inventory }
-        @JvmStatic fun getSellGUI(player: Player): SellGUI? = sellGUIS.firstOrNull { it.getPlayer() == player }
-        @JvmStatic fun openSellGUI(player: Player): Boolean = sellGUIS.any { it.getPlayer() == player }
+        private val sellGUIS = Collections.synchronizedList(ArrayList<SellGUI>())
+        @JvmStatic fun getSellGUIs(): ArrayList<SellGUI> = synchronized(sellGUIS) { ArrayList(sellGUIS) }
+        @JvmStatic fun addGUI(gui: SellGUI) { sellGUIS.add(gui) }
+        @JvmStatic fun removeGUI(gui: SellGUI) { sellGUIS.remove(gui) }
+        @JvmStatic fun isSellGUI(inventory: Inventory): Boolean = synchronized(sellGUIS) { sellGUIS.any { it.getMenu() == inventory } }
+        @JvmStatic fun getSellGUI(player: Player): SellGUI? = synchronized(sellGUIS) { sellGUIS.firstOrNull { it.getPlayer() == player } }
+        @JvmStatic fun openSellGUI(player: Player): Boolean = getSellGUI(player) != null
     }
 }

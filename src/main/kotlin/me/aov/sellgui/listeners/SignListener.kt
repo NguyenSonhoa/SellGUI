@@ -24,7 +24,7 @@ class SignListener(private val main: SellGUIMain) : Listener {
         val block = event.clickedBlock ?: return
         if (event.action != Action.RIGHT_CLICK_BLOCK || block.state !is Sign) return
         val sign = block.state as Sign
-        if (isSellGUISign(sign) && event.player.hasPermission("sellgui.usesign")) SellCommand.getSellGUIs().add(SellGUI(main, event.player, main.itemNBTManager))
+        if (isSellGUISign(sign) && event.player.hasPermission("sellgui.usesign")) SellCommand.addGUI(SellGUI(main, event.player, main.itemNBTManager))
     }
 
     private fun isSellGUISign(sign: Sign): Boolean {

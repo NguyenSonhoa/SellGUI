@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.1.14
+
+- Use player-owned Folia scheduling for menus, autosell, item refreshes and Bedrock callbacks. Keep the Bukkit scheduler on conventional servers.
+- Preserve items from open sale and pricing menus across an orderly Folia shutdown.
+- Folia requires VaultUnlocked and a Folia-compatible economy provider. Packet-based worth lore and hot reload are unavailable on Folia; menu totals still work.
+- Remove the unused hard dependency on NBTAPI.
+
 ## 3.1.13 - 2026-11-26
 
 ### Added

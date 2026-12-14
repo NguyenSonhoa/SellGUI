@@ -31,6 +31,8 @@ import me.aov.sellgui.managers.PersistentDataNBTManager
 import me.aov.sellgui.managers.PriceManager
 import me.aov.sellgui.managers.RandomPriceManager
 import me.aov.sellgui.utils.ItemStackNormalizer
+import me.aov.sellgui.utils.ServerTasks
+import me.aov.sellgui.utils.ShutdownItemRecovery
 import net.milkbowl.vault.economy.Economy
 import org.bukkit.Bukkit
 import org.bukkit.ChatColor
@@ -54,6 +56,8 @@ open class SellGUIMain : JavaPlugin() {
     @JvmField var hasShopGUIPlus = false
     @JvmField var hasMMOItems = false
     @JvmField var hasNexo = false
+    val tasks = ServerTasks(this)
+    internal val priceFileLock = Any()
     lateinit var configManager: ConfigManager
     lateinit var itemPricesConfig: FileConfiguration
     lateinit var langConfig: FileConfiguration
@@ -61,6 +65,7 @@ open class SellGUIMain : JavaPlugin() {
     lateinit var itemNBTManager: ItemNBTManager
     lateinit var bedrockSupport: BedrockSupport
         private set
+    private lateinit var shutdownRecovery: ShutdownItemRecovery
     private lateinit var guiManager: me.aov.sellgui.gui.GUIManager
     private lateinit var sellGUIAPI: SellGUIAPI
     private lateinit var addonManager: AddonManager
@@ -86,8 +91,8 @@ open class SellGUIMain : JavaPlugin() {
     private lateinit var soundsConfig: FileConfiguration
     private lateinit var log: File
     private var useEssentials = false
-    private val loadedNexoPrices = hashMapOf<String, Double>()
-    private val loadedMMOItemPrices = hashMapOf<String, Double>()
+    private val loadedNexoPrices = java.util.concurrent.ConcurrentHashMap<String, Double>()
+    private val loadedMMOItemPrices = java.util.concurrent.ConcurrentHashMap<String, Double>()
 
     override fun onEnable() {
         instance = this
@@ -105,9 +110,13 @@ open class SellGUIMain : JavaPlugin() {
         useEssentials = essentials()
         bedrockSupport = BedrockSupport(this)
         server.pluginManager.registerEvents(bedrockSupport, this)
+        if (ServerTasks.isFolia) {
+            shutdownRecovery = ShutdownItemRecovery(this)
+            server.pluginManager.registerEvents(shutdownRecovery, this)
+        }
         registerCommandsAndListeners()
         priceManager = PriceManager(this); nbtPriceManager = NBTPriceManager(this); randomPriceManager = RandomPriceManager(this); priceCache = PriceCache(this); asyncCalculator = AsyncPriceCalculator(this); priceEvaluationListener = PriceEvaluationListener(this); server.pluginManager.registerEvents(priceEvaluationListener, this); autosellManager = AutosellManager(this, priceManager); server.pluginManager.registerEvents(AutosellPlayerListener(autosellManager), this); addonManager = AddonManager(this).also(AddonManager::loadAddons)
-        registerWorthLoreHook(); createPrices(); cleanLegacyItems(); Bukkit.getScheduler().runTaskLater(this, Runnable { Bukkit.getOnlinePlayers().forEach { ItemStackNormalizer.normalizePlayerInventory(this, it) } }, 1L)
+        registerWorthLoreHook(); createPrices(); cleanLegacyItems(); tasks.global { server.onlinePlayers.forEach { player -> tasks.forPlayer(player) { ItemStackNormalizer.normalizePlayerInventory(this, player) } } }
         logger.info("SellGUI has been enabled!")
     }
 
@@ -117,10 +126,20 @@ open class SellGUIMain : JavaPlugin() {
         getCommand("autosell")?.setExecutor(AutosellCommand(this)); getCommand("sellall")?.setExecutor(SellAllCommand(this)); getCommand("sellguiprice")?.let { it.setExecutor(priceSetterCommand); it.tabCompleter = PriceSetterTabCompleter() }
         listOf(InventoryListeners(this), SignListener(this), PriceSetterListener(this), PriceSetterChatListener(this), PlayerLeaveListener(this), AutosellSearchListener(this), ItemStackNormalizeListener(this)).forEach { server.pluginManager.registerEvents(it, this) }
     }
-    private fun registerWorthLoreHook() { if (!config.getBoolean("general.add-worth-lore", false)) return; if (Bukkit.getPluginManager().getPlugin("PacketEvents") == null) { logger.warning("add-worth-lore requires PacketEvents."); return }; try { Class.forName("me.aov.sellgui.hooks.PacketEventsHook").getMethod("register", SellGUIMain::class.java).invoke(null, this) } catch (exception: Exception) { logger.severe("Failed to register PacketEvents listener: ${exception.message}") } }
-    private fun cleanLegacyItems() { Bukkit.getScheduler().runTaskTimer(this, Runnable { server.onlinePlayers.forEach { player -> player.inventory.contents.filterNotNull().filter { it.hasItemMeta() && it.itemMeta.persistentDataContainer.has(NamespacedKey(this, "sellgui-item"), PersistentDataType.STRING) }.forEach { player.inventory.remove(it) } } }, 100L, 80L) }
+    private fun registerWorthLoreHook() { if (!config.getBoolean("general.add-worth-lore", false)) return; if (ServerTasks.isFolia) { logger.warning("Packet-based worth lore is disabled on Folia; menu totals remain available."); return }; if (Bukkit.getPluginManager().getPlugin("PacketEvents") == null) { logger.warning("add-worth-lore requires PacketEvents."); return }; try { Class.forName("me.aov.sellgui.hooks.PacketEventsHook").getMethod("register", SellGUIMain::class.java).invoke(null, this) } catch (exception: Exception) { logger.severe("Failed to register PacketEvents listener: ${exception.message}") } }
+    private fun cleanLegacyItems() { val key = NamespacedKey(this, "sellgui-item"); tasks.global(100L, 80L) { server.onlinePlayers.forEach { player -> tasks.forPlayer(player) { player.inventory.contents.filterNotNull().filter { it.hasItemMeta() && it.itemMeta.persistentDataContainer.has(key, PersistentDataType.STRING) }.forEach { player.inventory.remove(it) } } } } }
     fun checkConfigVersion() { val current = config.getString("general.config-version") ?: config.getInt("config-version").toString(); if (current != "5" && current != "5.0" && !current.startsWith("5")) { val old = File(dataFolder, "config_old_${System.currentTimeMillis()}.yml"); val source = File(dataFolder, "config.yml"); if (source.exists()) source.renameTo(old); saveResource("config.yml", true); reloadConfig(); logger.warning("Generated a new config.yml after a version mismatch.") } }
-    override fun onDisable() { if (::bedrockSupport.isInitialized) bedrockSupport.shutdown(); if (config.getBoolean("stacking.enabled", true) && config.getBoolean("stacking.normalize-on-plugin-disable", true)) Bukkit.getOnlinePlayers().forEach { ItemStackNormalizer.normalizePlayerInventory(this, it) }; if (::addonManager.isInitialized) addonManager.disableAddons(); if (::priceCache.isInitialized) priceCache.shutdown(); if (::asyncCalculator.isInitialized) asyncCalculator.shutdown(); if (::autosellManager.isInitialized) autosellManager.shutdown(); logger.info("SellGUI has been disabled.") }
+    override fun onDisable() {
+        if (::shutdownRecovery.isInitialized) {
+            val items = bedrockSupport.stagedMenus().flatMap { gui ->
+                gui.stagedItems().map { gui.getPlayer().uniqueId to it }
+            } + guiManager.evaluationItems() + PriceSetterCommand.getOpenGUIs().mapNotNull { (id, gui) ->
+                gui.inventory.getItem(me.aov.sellgui.gui.PriceSetterGUI.getItemSlot())
+                    ?.takeUnless { it.type.isAir }?.clone()?.let { id to it }
+            }
+            shutdownRecovery.store(items)
+        }
+        if (::bedrockSupport.isInitialized) bedrockSupport.shutdown(); if (!ServerTasks.isFolia && config.getBoolean("stacking.enabled", true) && config.getBoolean("stacking.normalize-on-plugin-disable", true)) Bukkit.getOnlinePlayers().forEach { ItemStackNormalizer.normalizePlayerInventory(this, it) }; if (::addonManager.isInitialized) addonManager.disableAddons(); if (::priceCache.isInitialized) priceCache.shutdown(); if (::asyncCalculator.isInitialized) asyncCalculator.shutdown(); if (::autosellManager.isInitialized) autosellManager.shutdown(); logger.info("SellGUI has been disabled.") }
     fun saveCustom() { try { customMenuItemsConfig.save(customMenuItemsFile) } catch (exception: IOException) { logger.warning("Failed to save custom menu items: ${exception.message}") } }
     fun registerConfig() { config.options().copyDefaults(true); saveDefaultConfig() }
     fun createPrices() { Material.entries.filter { it.isItem && !itemPricesConfig.contains(it.name) }.forEach { itemPricesConfig.set(it.name, 0.0) }; try { itemPricesConfig.save(itemPricesFile) } catch (exception: IOException) { logger.warning("Failed to save item prices: ${exception.message}") } }

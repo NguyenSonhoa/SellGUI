@@ -25,7 +25,7 @@ class InventoryListeners(private val main: SellGUIMain) : Listener {
         val sellGUI = SellCommand.getSellGUI(player) ?: return
         if (event.inventory != sellGUI.getMenu()) return
         sellGUI.cleanup()
-        SellCommand.getSellGUIs().remove(sellGUI)
+        SellCommand.removeGUI(sellGUI)
         if (!main.bedrockSupport.confirmOnClose(sellGUI)) {
             sellGUI.returnItems(main.config.getBoolean("drop-items-on-close", false))
         }
@@ -106,16 +106,16 @@ class InventoryListeners(private val main: SellGUIMain) : Listener {
 
     @EventHandler(ignoreCancelled = true)
     fun onPlayerDropItem(event: PlayerDropItemEvent) {
-        if (main.config.getBoolean("general.add-worth-lore", false)) Bukkit.getScheduler().runTaskLater(main, event.player::updateInventory, 1L)
+        if (main.config.getBoolean("general.add-worth-lore", false)) main.tasks.later(event.player, action = event.player::updateInventory)
     }
 
     private fun scheduleMenuRefresh(player: Player, sellGUI: SellGUI) {
-        Bukkit.getScheduler().runTaskLater(main, Runnable {
+        main.tasks.later(player) {
             SellCommand.getSellGUI(player)?.takeIf { it === sellGUI }?.let {
                 it.returnInvalidItems()
                 it.updateSellItemTotal()
             }
-        }, 1L)
+        }
     }
 
     private fun isGUIControlItem(item: ItemStack?): Boolean = item?.takeIf { it.hasItemMeta() }?.itemMeta
@@ -129,7 +129,7 @@ class InventoryListeners(private val main: SellGUIMain) : Listener {
         if (commands.isNullOrEmpty()) return
         if (closeMenu == 1.toByte()) {
             player.closeInventory()
-            Bukkit.getScheduler().runTask(main, Runnable { executeCustomMenuCommands(player, commands, sender) })
+            main.tasks.later(player) { executeCustomMenuCommands(player, commands, sender) }
         } else {
             executeCustomMenuCommands(player, commands, sender)
         }
@@ -149,7 +149,9 @@ class InventoryListeners(private val main: SellGUIMain) : Listener {
                         player.isOp = wasOp
                     }
                 }
-                else -> Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand)
+                else -> if (me.aov.sellgui.utils.ServerTasks.isFolia) {
+                    main.tasks.global { Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand) }
+                } else Bukkit.dispatchCommand(Bukkit.getConsoleSender(), finalCommand)
             }
         }
     }

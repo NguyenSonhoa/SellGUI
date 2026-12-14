@@ -6,7 +6,7 @@
 
     <groupId>me.aov.sellgui</groupId>
     <artifactId>SellGUI</artifactId>
-    <version>3.1.13</version>
+    <version>3.1.14</version>
 
     <properties>
         <maven.compiler.source>21</maven.compiler.source>
@@ -220,12 +220,6 @@
             <version>2.11.2</version>
             <scope>provided</scope>
         </dependency>
-        <dependency>
-            <groupId>de.tr7zw</groupId>
-            <artifactId>item-nbt-api-plugin</artifactId>
-            <version>2.15.5</version>
-            <scope>provided</scope>
-        </dependency>
         <!-- Kyori (Optional) -->
         <dependency>
             <groupId>net.kyori</groupId>
@@ -246,6 +240,10 @@
             <artifactId>VaultAPI</artifactId>
             <version>1.7</version>
             <scope>provided</scope>
+            <exclusions>
+                <!-- Compile against the adapter only; the server supplies its runtime. -->
+                <exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion>
+            </exclusions>
         </dependency>
         
         <!-- Essentials (Optional) -->
@@ -255,16 +253,12 @@
             <version>2.20.1</version>
             <scope>provided</scope>
             <optional>true</optional>
+            <exclusions>
+                <!-- Compile against the adapter only; the server supplies its runtime. -->
+                <exclusion><groupId>*</groupId><artifactId>*</artifactId></exclusion>
+            </exclusions>
         </dependency>
         
-        <!-- MMOItems (Optional) -->
-        <dependency>
-            <groupId>net.Indyuce</groupId>
-            <artifactId>MMOItems-API</artifactId>
-            <version>6.9.5-SNAPSHOT</version>
-            <scope>provided</scope>
-            <optional>true</optional>
-        </dependency>
         
         <!-- MythicLib (Optional) -->
         <dependency>
